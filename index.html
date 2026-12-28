@@ -1,0 +1,1689 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Internationella Rymdstationen (ISS) – 3D-modell</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <!-- Font Awesome för ikoner -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <!-- Three.js & OrbitControls via CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #020617;
+            font-family: 'Inter', sans-serif;
+            color: #f1f5f9;
+            user-select: none;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+        }
+
+        /* Glassmorphism paneler */
+        .glass-panel {
+            background: rgba(8, 15, 30, 0.76);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(56, 189, 248, 0.24);
+            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+        }
+
+        .glass-chip {
+            background: rgba(15, 23, 42, 0.78);
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(148, 163, 184, 0.22);
+            transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        .glass-chip:hover {
+            background: rgba(14, 165, 233, 0.24);
+            border-color: rgba(56, 189, 248, 0.7);
+            transform: translateY(-2px);
+            color: #fff;
+        }
+
+        .glass-chip.active {
+            background: rgba(14, 165, 233, 0.32);
+            border-color: #38bdf8;
+            color: #e0f2fe;
+            box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);
+        }
+
+        /* 3D-etiketter / Hotspots */
+        #labels-container {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 5;
+            overflow: hidden;
+        }
+
+        .hotspot-label {
+            position: absolute;
+            transform: translate(-50%, -50%);
+            pointer-events: auto;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 3px 9px 3px 5px;
+            border-radius: 9999px;
+            background: rgba(8, 15, 30, 0.82);
+            border: 1px solid rgba(56, 189, 248, 0.45);
+            color: #e2e8f0;
+            font-size: 11px;
+            font-weight: 500;
+            letter-spacing: 0.02em;
+            white-space: nowrap;
+            transition: opacity 0.2s ease, transform 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+        }
+
+        .hotspot-label:hover, .hotspot-label.active {
+            background: rgba(14, 165, 233, 0.92);
+            border-color: #bae6fd;
+            color: #ffffff;
+            transform: translate(-50%, -50%) scale(1.08);
+            z-index: 20;
+        }
+
+        .hotspot-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #38bdf8;
+            box-shadow: 0 0 8px #38bdf8;
+            position: relative;
+        }
+
+        .hotspot-dot.dock-cyan { background: #22d3ee; box-shadow: 0 0 8px #22d3ee; }
+        .hotspot-dot.dock-yellow { background: #fbbf24; box-shadow: 0 0 8px #fbbf24; }
+        .hotspot-dot.dock-green { background: #34d399; box-shadow: 0 0 8px #34d399; }
+
+        .hotspot-dot::after {
+            content: '';
+            position: absolute;
+            inset: -3px;
+            border-radius: 50%;
+            border: 1.5px solid currentColor;
+            opacity: 0.7;
+            animation: pulseRing 2s infinite ease-out;
+        }
+
+        @keyframes pulseRing {
+            0% { transform: scale(0.8); opacity: 0.85; }
+            100% { transform: scale(2.1); opacity: 0; }
+        }
+
+        /* Faktaruta animation */
+        #info-panel {
+            transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.32s ease;
+        }
+
+        #info-panel.hidden-panel {
+            transform: translateX(115%);
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        .font-mono-tech { font-family: 'JetBrains Mono', monospace; }
+
+        #loader {
+            transition: opacity 0.55s ease, visibility 0.55s ease;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Laddningsöverlägg -->
+    <div id="loader" class="fixed inset-0 z-50 bg-slate-950 flex flex-col items-center justify-center">
+        <div class="relative w-20 h-20 mb-5">
+            <div class="absolute inset-0 rounded-full border-2 border-sky-500/20"></div>
+            <div class="absolute inset-0 rounded-full border-t-2 border-sky-400 animate-spin"></div>
+            <i class="fa-solid fa-satellite text-sky-400 text-2xl absolute inset-0 flex items-center justify-center"></i>
+        </div>
+        <h2 class="text-lg font-semibold tracking-wider text-sky-100">LADDAR ISS 3D-MODELL</h2>
+        <p class="text-xs text-slate-400 mt-1 font-mono-tech">Montera moduler, radiatorer & solpaneler...</p>
+    </div>
+
+    <!-- Three.js Canvas -->
+    <div id="canvas-container"></div>
+
+    <!-- 3D Flytande etiketter -->
+    <div id="labels-container"></div>
+
+    <!-- Toppfält / Header -->
+    <header class="fixed top-0 left-0 right-0 z-20 p-3 sm:p-4 pointer-events-none flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+        <div class="glass-panel rounded-2xl px-4 py-2.5 pointer-events-auto flex items-center gap-3 w-fit max-w-full">
+            <div class="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-300 shrink-0">
+                <i class="fa-solid fa-satellite text-base"></i>
+            </div>
+            <div>
+                <h1 class="text-sm sm:text-base font-bold tracking-tight text-white leading-tight">
+                    Internationella Rymdstationen (ISS) – 3D
+                </h1>
+                <p class="text-[11px] text-sky-300/85 hidden sm:block">
+                    Klicka på en modul, dockningsport eller etikett för att zooma in & läsa fakta
+                </p>
+            </div>
+        </div>
+
+        <!-- Snabbfakta i toppen -->
+        <div class="glass-panel rounded-full px-4 py-2 pointer-events-auto flex items-center gap-3 sm:gap-5 text-[11px] sm:text-xs font-mono-tech text-slate-200 overflow-x-auto no-scrollbar w-fit max-w-full">
+            <div class="flex items-center gap-1.5 whitespace-nowrap">
+                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span class="text-slate-400">Hastighet:</span>
+                <span class="text-white font-medium">~27 600 km/h</span>
+            </div>
+            <div class="h-3.5 w-px bg-slate-700 shrink-0"></div>
+            <div class="flex items-center gap-1.5 whitespace-nowrap">
+                <i class="fa-solid fa-earth-europe text-sky-400 text-[10px]"></i>
+                <span class="text-slate-400">Höjd:</span>
+                <span class="text-white font-medium">~408 km</span>
+            </div>
+            <div class="h-3.5 w-px bg-slate-700 shrink-0"></div>
+            <div class="flex items-center gap-1.5 whitespace-nowrap">
+                <i class="fa-solid fa-sun text-amber-400 text-[10px]"></i>
+                <span class="text-white font-medium">16 soluppgångar/dygn</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Faktaruta (Side Panel) -->
+    <aside id="info-panel" class="hidden-panel fixed top-20 right-3 sm:right-4 bottom-24 sm:bottom-20 w-[calc(100vw-1.5rem)] sm:w-96 z-30 glass-panel rounded-2xl flex flex-col overflow-hidden">
+        <!-- Header -->
+        <div class="p-4 border-b border-slate-700/60 flex items-start justify-between gap-3 bg-gradient-to-r from-sky-950/60 to-transparent">
+            <div>
+                <div class="flex items-center gap-2 mb-1.5 flex-wrap">
+                    <span id="info-country" class="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-sky-500/20 text-sky-300 border border-sky-400/30">
+                        USA / NASA
+                    </span>
+                    <span id="info-category" class="px-2 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wider bg-amber-500/15 text-amber-300 border border-amber-400/30">
+                        Laboratorium
+                    </span>
+                </div>
+                <h2 id="info-title" class="text-xl font-bold text-white leading-tight">Cupola</h2>
+                <p id="info-subtitle" class="text-xs text-slate-300 mt-0.5">Utsiktskupolen</p>
+            </div>
+            <button id="close-info-btn" class="w-8 h-8 rounded-full bg-slate-800/80 hover:bg-slate-700 border border-slate-600/50 text-slate-300 hover:text-white flex items-center justify-center transition-colors shrink-0" title="Stäng faktaruta">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+
+        <!-- Scrollbart innehåll -->
+        <div class="p-4 overflow-y-auto flex-1 space-y-4 text-sm leading-relaxed">
+            <div id="info-stats" class="grid grid-cols-2 gap-2"></div>
+
+            <!-- Viktig fakta -->
+            <div class="rounded-xl bg-slate-900/60 border border-slate-700/50 p-3.5">
+                <div class="flex items-center gap-2 text-sky-400 font-semibold text-xs uppercase tracking-wider mb-2">
+                    <i class="fa-solid fa-circle-info"></i>
+                    <span>Viktig fakta</span>
+                </div>
+                <ul id="info-important" class="space-y-2 text-slate-200 text-[13px] list-disc list-inside marker:text-sky-400"></ul>
+            </div>
+
+            <!-- Kul & intressant fakta -->
+            <div class="rounded-xl bg-gradient-to-br from-amber-950/35 to-slate-900/60 border border-amber-500/25 p-3.5">
+                <div class="flex items-center gap-2 text-amber-400 font-semibold text-xs uppercase tracking-wider mb-2">
+                    <i class="fa-solid fa-sparkles"></i>
+                    <span>Kul & intressant fakta</span>
+                </div>
+                <ul id="info-fun" class="space-y-2 text-slate-200 text-[13px] list-disc list-inside marker:text-amber-400"></ul>
+            </div>
+        </div>
+
+        <!-- Footer i faktaruta -->
+        <div class="p-3 border-t border-slate-700/60 bg-slate-950/40 flex items-center justify-between">
+            <button id="prev-module-btn" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-600/40 transition flex items-center gap-1.5">
+                <i class="fa-solid fa-chevron-left text-[10px]"></i> Föregående
+            </button>
+            <button id="reset-from-panel-btn" class="px-3 py-1.5 rounded-lg text-xs font-medium text-sky-300 hover:text-white hover:bg-sky-500/20 transition">
+                Återställ vy
+            </button>
+            <button id="next-module-btn" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-600/40 transition flex items-center gap-1.5">
+                Nästa <i class="fa-solid fa-chevron-right text-[10px]"></i>
+            </button>
+        </div>
+    </aside>
+
+    <!-- Nedre navigationsfält & kontroller -->
+    <footer class="fixed bottom-0 left-0 right-0 z-20 p-3 sm:p-4 pointer-events-none flex flex-col gap-2">
+        <!-- Kontrollknappar -->
+        <div class="flex flex-wrap items-center justify-center sm:justify-end gap-2 pointer-events-auto">
+            <!-- Legend för dockningsportar -->
+            <div id="docking-legend" class="glass-panel rounded-full px-3 py-1.5 text-[10px] sm:text-[11px] flex items-center gap-3 text-slate-200 mr-auto sm:mr-0">
+                <span class="flex items-center gap-1.5 whitespace-nowrap"><span class="w-2.5 h-2.5 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]"></span>USOS Autonom</span>
+                <span class="flex items-center gap-1.5 whitespace-nowrap"><span class="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]"></span>Berthing (Arm)</span>
+                <span class="flex items-center gap-1.5 whitespace-nowrap"><span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>Rysk (ROS)</span>
+            </div>
+
+            <button id="toggle-rotation-btn" class="glass-chip rounded-full px-3.5 py-1.5 text-xs font-medium flex items-center gap-2 text-sky-200 active">
+                <i class="fa-solid fa-solar-panel text-amber-400"></i>
+                <span class="hidden sm:inline">Solpaneler:</span>
+                <span id="rotation-state" class="font-bold">PÅ</span>
+            </button>
+
+            <button id="toggle-docking-btn" class="glass-chip rounded-full px-3.5 py-1.5 text-xs font-medium flex items-center gap-2 text-cyan-200 active">
+                <i class="fa-solid fa-bullseye text-cyan-400"></i>
+                <span class="hidden sm:inline">Dockningsportar:</span>
+                <span id="docking-state" class="font-bold">PÅ</span>
+            </button>
+
+            <button id="toggle-clean-view-btn" class="glass-chip rounded-full px-3.5 py-1.5 text-xs font-medium flex items-center gap-2 text-emerald-200">
+                <i class="fa-solid fa-eye-slash text-emerald-400"></i>
+                <span class="hidden sm:inline">Ren vy:</span>
+                <span id="clean-view-state" class="font-bold">AV</span>
+            </button>
+
+            <button id="reset-view-btn" class="glass-chip rounded-full px-3.5 py-1.5 text-xs font-medium flex items-center gap-2 text-white">
+                <i class="fa-solid fa-rotate-left text-sky-400"></i>
+                <span>Återställ vy</span>
+            </button>
+        </div>
+
+        <!-- Snabbval av moduler (Chips) -->
+        <div id="module-chips" class="glass-panel rounded-2xl p-2 pointer-events-auto flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full mx-auto"></div>
+    </footer>
+
+    <!-- Hjälptips på desktop -->
+    <div id="help-tip" class="hidden xl:flex fixed bottom-24 left-4 z-10 items-center gap-2 text-[11px] text-slate-400/90 pointer-events-none font-mono-tech bg-slate-950/45 px-3 py-1.5 rounded-full border border-slate-800/80">
+        <span><i class="fa-solid fa-computer-mouse mr-1 text-sky-400"></i>Dra: Rotera</span>
+        <span class="text-slate-600">•</span>
+        <span>Scroll: Zooma</span>
+        <span class="text-slate-600">•</span>
+        <span>Högerklick: Panorera</span>
+    </div>
+
+    <script>
+        // =====================================================================
+        // FAKTA-DATABAS FÖR ISS-MODULER & DOCKNINGSPORTAR (SVENSKA)
+        // =====================================================================
+        const MODULES_DATA = [
+            {
+                id: 'solar-arrays',
+                name: 'Solpaneler',
+                subtitle: 'Solar Array Wings (SAW)',
+                country: 'USA / Internationell',
+                category: 'Energi',
+                icon: 'fa-solar-panel',
+                stats: [
+                    { label: 'Total yta', value: '~2 500 m²' },
+                    { label: 'Uteffekt', value: 'Upp till 120 kW' }
+                ],
+                important: [
+                    'Åtta gigantiska dubbelriktade solpanelvingar som omvandlar solljus till elektricitet för hela stationen.',
+                    'Varje vinge är cirka 35 meter lång och 12 meter bred och monteras i par på huvudbalken (truss).',
+                    'Sitter på motoriserade leder (SARJ) som automatiskt vrider panelerna mot solen.'
+                ],
+                fun: [
+                    'Hela rymdstationen inklusive solpanelerna är ungefär lika stor som en amerikansk fotbollsplan!',
+                    'Den gyllene/kopparfärgade nyansen kommer från tunna skikt av guld och kisel i solcellerna.',
+                    'Energin räcker för att driva omkring 40 vanliga villor nere på jorden.'
+                ],
+                cameraOffset: new THREE.Vector3(24, 13, 24),
+                labelPos: new THREE.Vector3(-21.5, 2.5, -1.5)
+            },
+            {
+                id: 'radiators',
+                name: 'Kylradiatorer (TRS)',
+                subtitle: 'Thermal Control System Radiators',
+                country: 'USA / NASA',
+                category: 'Kylsystem',
+                icon: 'fa-snowflake',
+                stats: [
+                    { label: 'Kylmedium', value: 'Flytande ammoniak' },
+                    { label: 'Fäste', value: 'TRRJ-led på Truss' }
+                ],
+                important: [
+                    'Sitter fysiskt förankrade på huvudbalken (truss) via metallklämmor, guldfärgade vridleder (TRRJ) och stadiga fackverksarmar.',
+                    'Eftersom det inte finns någon luft i rymden kan man inte kyla med fläktar – värmen pumpas istället ut genom dessa vita paneler.',
+                    'Flytande ammoniak cirkulerar i tunna rör inuti panelerna och strålar ut överskottsvärmen från datorer, experiment och astronauter.'
+                ],
+                fun: [
+                    'De vita panelerna är vikta som ett dragspel och kan fällas ut till över 23 meters längd.',
+                    'Utan kylradiatorerna skulle ISS snabbt bli så varm inuti att all elektronik skulle sluta fungera.',
+                    'Vridlederna (TRRJ) ser till att radiatorerna helst pekar bort från solen så att de kyler så effektivt som möjligt.'
+                ],
+                cameraOffset: new THREE.Vector3(7.5, 5.5, -11.5),
+                labelPos: new THREE.Vector3(7.2, 2.2, -5.8)
+            },
+            {
+                id: 'destiny',
+                name: 'Destiny',
+                subtitle: 'Amerikanska laboratoriet',
+                country: 'USA / NASA',
+                category: 'Laboratorium',
+                icon: 'fa-microscope',
+                stats: [
+                    { label: 'Längd', value: '8,53 m' },
+                    { label: 'Uppskjuten', value: '2001' }
+                ],
+                important: [
+                    'NASA:s huvudsakliga forskningsmodul på stationen där experiment i tyngdlöshet bedrivs dygnet runt.',
+                    'Innehåller stationens viktigaste styrsystem för orientering (gyroskop) och kontroll av inomhusmiljön.',
+                    'Har plats för 24 experimentställ (racks) längs väggar, tak och golv.'
+                ],
+                fun: [
+                    'I rymden finns inget "upp" eller "ner", så astronauterna jobbar längs alla fyra väggarna i Destiny.',
+                    'Här finns även ett optiskt fönster av absolut högsta kvalitet för att mäta jordens klimat.',
+                    'Destiny väger omkring 14,5 ton – ungefär som en fullastad buss.'
+                ],
+                cameraOffset: new THREE.Vector3(6, 4.2, 7.5),
+                labelPos: new THREE.Vector3(0, 1.8, 2.4)
+            },
+            {
+                id: 'harmony',
+                name: 'Harmony',
+                subtitle: 'Knutpunkt / Node 2',
+                country: 'USA / Europa',
+                category: 'Knutpunkt & Dockning',
+                icon: 'fa-diagram-project',
+                stats: [
+                    { label: 'Dockningsportar', value: '6 st' },
+                    { label: 'Sovkabiner', value: '4 st' }
+                ],
+                important: [
+                    'Stationens viktigaste knytpunkt som förbinder Destiny, Columbus och Kibo.',
+                    'Här finns både autonoma dockningsportar (PMA-2/IDA-2 framåt & PMA-3/IDA-3 uppåt) för Crew Dragon och en berthing-port nedåt (CBM) för lastfarkoster som fångas med Canadarm2.',
+                    'Innehåller fyra tysta sovkabiner (Crew Quarters) där besättningen sover i fastspända sovsäckar.'
+                ],
+                fun: [
+                    'Skillnaden mellan dockning och berthing: Crew Dragon flyger in själv och dockar, medan lastskepp som Cygnus fångas av Canadarm2 och bultas fast!',
+                    'Harmony byggdes i Italien och fick sitt namn efter en nationell skoltävling i USA.',
+                    'Eftersom det inte finns någon gravitation kan astronauter sova lika skönt hängande upp och ner.'
+                ],
+                cameraOffset: new THREE.Vector3(6.2, 4.2, 9.8),
+                labelPos: new THREE.Vector3(0, 1.8, 6.4)
+            },
+            {
+                id: 'columbus',
+                name: 'Columbus',
+                subtitle: 'Europeiska laboratoriet',
+                country: 'ESA / Europa (inkl. Sverige)',
+                category: 'Laboratorium',
+                icon: 'fa-flask',
+                stats: [
+                    { label: 'Längd', value: '6,87 m' },
+                    { label: 'Uppskjuten', value: '2008' }
+                ],
+                important: [
+                    'Europas största bidrag till ISS och hem för hundratals experiment inom biologi, medicin, fysik och materialvetenskap.',
+                    'Modulen har 10 standardiserade experimentställ (ISPR) samt yttre fästen för rymdexperiment.',
+                    'Styrs dygnet runt från Columbus Control Centre i Oberpfaffenhofen utanför München.'
+                ],
+                fun: [
+                    'Sveriges astronauter Christer Fuglesang och Marcus Wandt har båda genomfört forskning här!',
+                    'Modulen flögs upp i rymdfärjan Atlantis lastrum med knappt en millimeter till godo.'
+                ],
+                cameraOffset: new THREE.Vector3(8.5, 4.2, 9.0),
+                labelPos: new THREE.Vector3(4.5, 1.6, 6.4)
+            },
+            {
+                id: 'kibo',
+                name: 'Kibo',
+                subtitle: 'Japanska laboratoriet',
+                country: 'Japan / JAXA',
+                category: 'Laboratorium',
+                icon: 'fa-vial',
+                stats: [
+                    { label: 'Längd', value: '11,2 m' },
+                    { label: 'Betydelse', value: '"Hopp"' }
+                ],
+                important: [
+                    'Den största enskilda trycksatta modulen på hela den Internationella Rymdstationen.',
+                    'Utrustad med en unik "veranda" ute i rymden (Exposed Facility) där experiment exponeras direkt för vakuum och strålning.',
+                    'Har en egen liten luftsluss och en egen robotarm för att skicka ut små satelliter (CubeSats).'
+                ],
+                fun: [
+                    'Namnet Kibo betyder "Hopp" på japanska.',
+                    'Tre separata rymdfärjeuppdrag krävdes för att få upp alla Kibos delar i omloppsbana.'
+                ],
+                cameraOffset: new THREE.Vector3(-8.5, 4.8, 9.0),
+                labelPos: new THREE.Vector3(-5.0, 1.8, 6.4)
+            },
+            {
+                id: 'zvezda',
+                name: 'Zvezda',
+                subtitle: 'Ryska servicemodulen',
+                country: 'Ryssland / Roskosmos',
+                category: 'Bostad & Drift',
+                icon: 'fa-bed',
+                stats: [
+                    { label: 'Längd', value: '13,1 m' },
+                    { label: 'Uppskjuten', value: '2000' }
+                ],
+                important: [
+                    'Den ryska servicemodulen som utgjorde hjärtat i den tidiga rymdstationen.',
+                    'Innehåller livsuppehållande system, köksbord, två sovkabiner, träningsutrustning och en toalett.',
+                    'Har egna raketmotorer som kan höja stationens omloppsbana eller väja undan för rymdskrot.'
+                ],
+                fun: [
+                    'Zvezda betyder "Stjärna" på ryska.',
+                    'Stationen tappar lite höjd varje dag på grund av tunn atmosfär – Zvezda och dockade fraktskepp knuffar upp den igen!'
+                ],
+                cameraOffset: new THREE.Vector3(7.5, 4.8, -13.5),
+                labelPos: new THREE.Vector3(0, 1.8, -11.2)
+            },
+            {
+                id: 'zarya',
+                name: 'Zarya',
+                subtitle: 'FGB – Första modulen',
+                country: 'Ryssland / USA',
+                category: 'Lager & Kraft',
+                icon: 'fa-cubes',
+                stats: [
+                    { label: 'Uppskjuten', value: '1998' },
+                    { label: 'Betydelse', value: '"Gryning"' }
+                ],
+                important: [
+                    'Den allra första modulen på ISS som sköts upp den 20 november 1998.',
+                    'Gav stationen ström, styrning och bränslelagring under byggstarten.',
+                    'Fungerar idag främst som lagringsutrymme och länk mellan den ryska och internationella delen.'
+                ],
+                fun: [
+                    'Zarya betyder "Gryning" på ryska – en ny gryning för internationellt rymdsamarbete!',
+                    'Den byggdes i Ryssland men finansierades av NASA.'
+                ],
+                cameraOffset: new THREE.Vector3(6.5, 3.8, -6.2),
+                labelPos: new THREE.Vector3(0, 1.7, -5.6)
+            },
+            {
+                id: 'unity',
+                name: 'Unity',
+                subtitle: 'Knutpunkt / Node 1',
+                country: 'USA / NASA',
+                category: 'Knutpunkt',
+                icon: 'fa-circle-nodes',
+                stats: [
+                    { label: 'Dockningsportar', value: '6 st' },
+                    { label: 'Uppskjuten', value: '1998' }
+                ],
+                important: [
+                    'Den första amerikanskbyggda modulen på ISS, som kopplades ihop med Zarya.',
+                    'Fungerar som stationens centrala korridor mellan Zarya, Destiny, Tranquility och Quest.'
+                ],
+                fun: [
+                    'Over 50 000 mekaniska delar, 216 rörledningar och nästan 10 kilometer kabel finns inuti Unity!'
+                ],
+                cameraOffset: new THREE.Vector3(5.8, 3.8, -1.6),
+                labelPos: new THREE.Vector3(0, 1.6, -1.6)
+            },
+            {
+                id: 'tranquility',
+                name: 'Tranquility',
+                subtitle: 'Node 3 – Träning & Livsuppehållande',
+                country: 'ESA / NASA',
+                category: 'Bostad & Träning',
+                icon: 'fa-dumbbell',
+                stats: [
+                    { label: 'Uppskjuten', value: '2010' },
+                    { label: 'Fönsterkupol', value: 'Cupola' }
+                ],
+                important: [
+                    'Huserar stationens träningsutrustning (löpband och styrkemaskin), toalett samt system för att återvinna vatten och producera syrgas.',
+                    'Cupola-utsiktskupolen sitter monterad på Tranquilitys undersida.'
+                ],
+                fun: [
+                    'Vattenåtervinningssystemet renar till och med svett och urin till kristallklart dricksvatten – "gårdagens kaffe blir morgondagens kaffe!"'
+                ],
+                cameraOffset: new THREE.Vector3(-6.2, 2.2, 3.2),
+                labelPos: new THREE.Vector3(-2.6, 1.4, -1.2)
+            },
+            {
+                id: 'cupola',
+                name: 'Cupola',
+                subtitle: 'Utsiktskupolen',
+                country: 'ESA / Europa',
+                category: 'Observatorium',
+                icon: 'fa-eye',
+                stats: [
+                    { label: 'Antal fönster', value: '7 st' },
+                    { label: 'Diameter', value: '2,95 m' }
+                ],
+                important: [
+                    'En sju-fönstrad observationskupol riktad rakt ner mot jorden på undersidan av Tranquility.',
+                    'Används för att styra robotarmen Canadarm2 och övervaka ankommande rymdfarkoster.',
+                    'Fönstren består av fyra lager extremt tåligt kvartsglas som skyddar mot mikrometeoriter.'
+                ],
+                fun: [
+                    'Det runda mittfönstret är 80 cm brett – det största fönstret som någonsin flugits ut i rymden!',
+                    'Astronauternas favoritplats för att fota norrsken, orkaner och städer.'
+                ],
+                cameraOffset: new THREE.Vector3(-5.0, -4.5, 3.0),
+                labelPos: new THREE.Vector3(-2.6, -2.5, -1.2)
+            },
+            {
+                id: 'quest',
+                name: 'Quest',
+                subtitle: 'Luftslussen (Joint Airlock)',
+                country: 'USA / NASA',
+                category: 'Rymdpromenader',
+                icon: 'fa-person-walking-dashed-line-arrow-right',
+                stats: [
+                    { label: 'Längd', value: '5,5 m' },
+                    { label: 'Uppskjuten', value: '2001' }
+                ],
+                important: [
+                    'Den primära utgången för amerikanska och internationella rymdpromenader (EVA).',
+                    'Uppdelad i en "Crew Lock" (där luften pumpas ut) och en "Equipment Lock" (där rymddräkterna förvaras).'
+                ],
+                fun: [
+                    'En komplett rymddräkt väger cirka 127 kg på jorden – men är helt viktlös i rymden!'
+                ],
+                cameraOffset: new THREE.Vector3(-7.0, 3.2, -3.5),
+                labelPos: new THREE.Vector3(-4.2, 1.3, -1.2)
+            },
+            {
+                id: 'canadarm2',
+                name: 'Canadarm2',
+                subtitle: 'Mobile Servicing System (SSRMS)',
+                country: 'Kanada / CSA',
+                category: 'Robotik',
+                icon: 'fa-robot',
+                stats: [
+                    { label: 'Räckvidd', value: '17,6 m' },
+                    { label: 'Lyftkraft', value: '116 ton' }
+                ],
+                important: [
+                    'En 17,6 meter lång robotarm som sitter fysiskt förankrad på huvudbalken (truss) via sin Mobile Base System (MBS)-vagn.',
+                    'Byggd med sammanhängande motoriserade leder (axel, armbåge, handled) och två griphänder (LEE).',
+                    'Används för att fånga in obemannade fraktskepp (berthing) och flytta stora moduler.'
+                ],
+                fun: [
+                    'På jorden skulle armen kollapsa under sin egen vikt, men i rymden kan den hantera över 100 ton!',
+                    'Canadarm2 pryder baksidan på den kanadensiska 5-dollarsedeln.'
+                ],
+                cameraOffset: new THREE.Vector3(8.5, 6.5, 5.5),
+                labelPos: new THREE.Vector3(2.8, 4.9, -1.0)
+            },
+            {
+                id: 'crew-dragon',
+                name: 'Crew Dragon',
+                subtitle: 'Dockad rymdkapsel',
+                country: 'USA / SpaceX',
+                category: 'Rymdfarkost',
+                icon: 'fa-shuttle-space',
+                stats: [
+                    { label: 'Kapacitet', value: 'Upp till 7 pers' },
+                    { label: 'Dockning', value: 'Autonom (IDA-2)' }
+                ],
+                important: [
+                    'Återanvändbar rymdkapsel utvecklad av SpaceX som transporterar astronauter till och från ISS.',
+                    'Dockar helt automatiskt vid Harmony-modulens främre adapter (PMA-2 + IDA-2).',
+                    'Fungerar även som en livbåt som alltid sitter redo om stationen skulle behöva evakueras.'
+                ],
+                fun: [
+                    'Styrs med moderna pekskärmar istället för hundratals fysiska knappar.',
+                    'Sveriges astronaut Marcus Wandt reste till och från ISS i en Crew Dragon 2024!'
+                ],
+                cameraOffset: new THREE.Vector3(5.5, 3.0, 14.5),
+                labelPos: new THREE.Vector3(0, 1.8, 11.4)
+            },
+            {
+                id: 'soyuz',
+                name: 'Soyuz',
+                subtitle: 'Rysk besättningskapsel',
+                country: 'Ryssland / Roskosmos',
+                category: 'Rymdfarkost',
+                icon: 'fa-rocket',
+                stats: [
+                    { label: 'Kapacitet', value: '3 astronauter' },
+                    { label: 'Dockning', value: 'Zvezda-krage' }
+                ],
+                important: [
+                    'Beprövad rysk rymdkapsel som dockar autonomt vid den ryska sidan (Zvezda) via en tydlig dockningskrage.',
+                    'Använder radarsystemet Kurs för exakt inflygning och mjuka dockningar.'
+                ],
+                fun: [
+                    'Soyuz har flugit människor till rymden i olika versioner ända sedan 1967!',
+                    'En resa från jorden upp till ISS kan göras på så kort tid som cirka 3 timmar.'
+                ],
+                cameraOffset: new THREE.Vector3(5.8, -2.5, -18.5),
+                labelPos: new THREE.Vector3(0, -1.8, -16.8)
+            },
+            {
+                id: 'dock-pma2',
+                name: 'PMA-2 / IDA-2',
+                subtitle: 'Främre dockningsport (USOS)',
+                country: 'USA / Internationell',
+                category: 'Autonom Dockning',
+                icon: 'fa-bullseye',
+                dotClass: 'dock-cyan',
+                stats: [
+                    { label: 'Typ', value: 'Autonom (IDSS)' },
+                    { label: 'Farkoster', value: 'Crew Dragon / Starliner' }
+                ],
+                important: [
+                    'Konformad trycksatt adapter (PMA-2) och svart internationell dockningsring (IDA-2) längst fram på Harmony.',
+                    'Inflygningen sker längs stationens färdriktning (V-bar) helt automatiskt.'
+                ],
+                fun: [
+                    'De sista metrarna glider farkosten in i bara några centimeter per sekund!'
+                ],
+                cameraOffset: new THREE.Vector3(5.2, 2.5, 11.8),
+                labelPos: new THREE.Vector3(0, 1.35, 9.2)
+            },
+            {
+                id: 'dock-pma3',
+                name: 'PMA-3 / IDA-3',
+                subtitle: 'Övre dockningsport (Zenit)',
+                country: 'USA / Internationell',
+                category: 'Autonom Dockning',
+                icon: 'fa-bullseye',
+                dotClass: 'dock-cyan',
+                stats: [
+                    { label: 'Placering', value: 'Harmony uppåt' },
+                    { label: 'Farkoster', value: 'Crew Dragon / Starliner' }
+                ],
+                important: [
+                    'Sekundär autonom dockningsport som gör att två bemannade kommersiella kapslar kan vara dockade samtidigt.',
+                    'Inflygningen sker uppifrån (Zenit) rakt mot Harmonys tak.'
+                ],
+                fun: [
+                    'Används ofta vid besättningsbyten när ny besättning anländer innan den gamla åker hem.'
+                ],
+                cameraOffset: new THREE.Vector3(6.2, 7.2, 9.5),
+                labelPos: new THREE.Vector3(0, 3.6, 6.4)
+            },
+            {
+                id: 'dock-cbm',
+                name: 'CBM Nadir (Berthing)',
+                subtitle: 'Infångningsport för last',
+                country: 'USA / Kanada',
+                category: 'Berthing (Arm)',
+                icon: 'fa-link',
+                dotClass: 'dock-yellow',
+                stats: [
+                    { label: 'Metod', value: 'Canadarm2 + Bultning' },
+                    { label: 'Farkoster', value: 'Cygnus / HTV' }
+                ],
+                important: [
+                    'Istället för att docka själv hovrar lastfarkosten under stationen medan Canadarm2 fångar in den.',
+                    'Armen för in farkosten mot porten där 16 motoriserade bultar låser fast den.'
+                ],
+                fun: [
+                    'Luckan är 1,27 meter bred – stor nog för hela laboratorierack!'
+                ],
+                cameraOffset: new THREE.Vector3(6.2, -5.2, 8.8),
+                labelPos: new THREE.Vector3(0, -3.1, 6.4)
+            },
+            {
+                id: 'dock-zvezda',
+                name: 'Zvezda Dockningsport',
+                subtitle: 'Rysk dockningsport (ROS)',
+                country: 'Ryssland / Roskosmos',
+                category: 'Rysk Dockning',
+                icon: 'fa-satellite-dish',
+                dotClass: 'dock-green',
+                stats: [
+                    { label: 'System', value: 'Kurs Radar' },
+                    { label: 'Farkoster', value: 'Soyuz / Progress' }
+                ],
+                important: [
+                    'Huvudsaklig ankomstport för ryska Soyuz-besättningskapslar och Progress-lastskepp.',
+                    'Markerad med grön dockningsring och inflygningskorridor akterifrån.'
+                ],
+                fun: [
+                    'Progress-lastskepp som dockar här används ofta för att höja hela ISS omloppsbana!'
+                ],
+                cameraOffset: new THREE.Vector3(6.8, 3.2, -18.8),
+                labelPos: new THREE.Vector3(0, 0.9, -15.6)
+            }
+        ];
+
+        // =====================================================================
+        // GLOBALA VARIABLER & THREE.JS-SETUP
+        // =====================================================================
+        let scene, camera, renderer, controls;
+        let issGroup, solarPivots = [], earthMesh, cloudMesh, starField;
+        let clickableObjects = [];
+        let moduleGroups = {};
+        let moduleLabels = {};
+        let originalMaterials = new Map();
+
+        let selectedModuleId = null;
+        let solarRotationEnabled = true;
+        let dockingMarkersVisible = true;
+        let cleanViewEnabled = false;
+
+        let dockingOverlayGroup = null;
+        let animatedApproachDots = [];
+        let dockingBeacons = [];
+
+        let isCameraTransitioning = false;
+        const targetCameraPos = new THREE.Vector3();
+        const targetLookAt = new THREE.Vector3();
+        const DEFAULT_CAM_POS = new THREE.Vector3(24, 14, 28);
+        const DEFAULT_LOOK_AT = new THREE.Vector3(0, 0, 0);
+
+        const raycaster = new THREE.Raycaster();
+        const pointer = new THREE.Vector2();
+        let pointerDownPos = { x: 0, y: 0 };
+
+        // =====================================================================
+        // PROCEDURALA TEXTURER
+        // =====================================================================
+        function createSolarPanelTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 1024;
+            const ctx = canvas.getContext('2d');
+
+            const grad = ctx.createLinearGradient(0, 0, 512, 1024);
+            grad.addColorStop(0, '#92400e');
+            grad.addColorStop(0.25, '#d97706');
+            grad.addColorStop(0.5, '#b45309');
+            grad.addColorStop(0.75, '#f59e0b');
+            grad.addColorStop(1, '#78350f');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, 512, 1024);
+
+            // Fotocellsmönster
+            ctx.strokeStyle = 'rgba(15, 10, 5, 0.78)';
+            ctx.lineWidth = 3;
+            const cols = 8, rows = 32;
+            for (let i = 0; i <= cols; i++) {
+                const x = (i / cols) * 512;
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 1024); ctx.stroke();
+            }
+            for (let j = 0; j <= rows; j++) {
+                const y = (j / rows) * 1024;
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(512, y); ctx.stroke();
+            }
+
+            // Metallram / mittstång
+            ctx.fillStyle = '#334155';
+            ctx.fillRect(246, 0, 20, 1024);
+
+            // Glansiga individuella celler
+            ctx.fillStyle = 'rgba(253, 224, 71, 0.14)';
+            for (let i = 0; i < cols; i++) {
+                for (let j = 0; j < rows; j++) {
+                    if ((i + j) % 2 === 0) {
+                        ctx.fillRect(i * (512 / cols) + 4, j * (1024 / rows) + 3, (512 / cols) - 8, (1024 / rows) - 6);
+                    }
+                }
+            }
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.anisotropy = 4;
+            return tex;
+        }
+
+        function createEarthTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1024;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+
+            const oceanGrad = ctx.createLinearGradient(0, 0, 0, 512);
+            oceanGrad.addColorStop(0, '#0f2b52');
+            oceanGrad.addColorStop(0.5, '#0b3d7a');
+            oceanGrad.addColorStop(1, '#08254a');
+            ctx.fillStyle = oceanGrad;
+            ctx.fillRect(0, 0, 1024, 512);
+
+            ctx.fillStyle = '#1f5a3f';
+            const blobs = [
+                { x: 220, y: 180, rx: 90, ry: 55, r: 0.3 },
+                { x: 270, y: 290, rx: 45, ry: 85, r: -0.2 },
+                { x: 520, y: 165, rx: 110, ry: 60, r: 0.1 },
+                { x: 540, y: 280, rx: 65, ry: 80, r: 0.15 },
+                { x: 750, y: 170, rx: 130, ry: 65, r: -0.1 },
+                { x: 810, y: 340, rx: 55, ry: 38, r: 0.25 },
+                { x: 460, y: 80, rx: 75, ry: 30, r: 0.05 }
+            ];
+            blobs.forEach(b => {
+                ctx.save();
+                ctx.translate(b.x, b.y);
+                ctx.rotate(b.r);
+                ctx.beginPath();
+                ctx.ellipse(0, 0, b.rx, b.ry, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = 'rgba(138, 128, 86, 0.35)';
+                ctx.beginPath();
+                ctx.ellipse(b.rx * 0.15, b.ry * 0.1, b.rx * 0.55, b.ry * 0.45, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+                ctx.fillStyle = '#1f5a3f';
+            });
+
+            ctx.fillStyle = 'rgba(226, 232, 240, 0.8)';
+            ctx.fillRect(0, 0, 1024, 34);
+            ctx.fillRect(0, 478, 1024, 34);
+
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function createCloudTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1024;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, 1024, 512);
+
+            for (let i = 0; i < 240; i++) {
+                const x = Math.random() * 1024;
+                const y = Math.random() * 512;
+                const rx = 20 + Math.random() * 85;
+                const ry = 8 + Math.random() * 25;
+                const grad = ctx.createRadialGradient(x, y, 2, x, y, rx);
+                grad.addColorStop(0, 'rgba(255, 255, 255, 0.3)');
+                grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.ellipse(x, y, rx, ry, (Math.random() - 0.5) * 0.4, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        // =====================================================================
+        // INITIERING AV SCEN
+        // =====================================================================
+        function init() {
+            const container = document.getElementById('canvas-container');
+
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x020617, 0.002);
+
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.copy(DEFAULT_CAM_POS);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.18;
+            container.appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.06;
+            controls.minDistance = 5;
+            controls.maxDistance = 85;
+            controls.addEventListener('start', () => { isCameraTransitioning = false; });
+
+            setupLighting();
+            createStarfield();
+            createEarth();
+            buildISS();
+            buildUI();
+
+            window.addEventListener('resize', onWindowResize);
+            renderer.domElement.addEventListener('pointerdown', onPointerDown);
+            renderer.domElement.addEventListener('pointerup', onPointerUp);
+            renderer.domElement.addEventListener('pointermove', onPointerMove);
+
+            setTimeout(() => {
+                const loader = document.getElementById('loader');
+                loader.style.opacity = '0';
+                setTimeout(() => loader.style.visibility = 'hidden', 550);
+            }, 350);
+
+            animate();
+        }
+
+        function setupLighting() {
+            scene.add(new THREE.AmbientLight(0x1e293b, 0.85));
+
+            // Realistiskt solljus
+            const sunLight = new THREE.DirectionalLight(0xfff7ed, 2.75);
+            sunLight.position.set(45, 32, 35);
+            sunLight.castShadow = true;
+            sunLight.shadow.mapSize.width = 2048;
+            sunLight.shadow.mapSize.height = 2048;
+            scene.add(sunLight);
+
+            // Blått Earthshine-ljus underifrån
+            const earthBounce = new THREE.DirectionalLight(0x38bdf8, 1.25);
+            earthBounce.position.set(0, -45, 10);
+            scene.add(earthBounce);
+
+            // Rim-light för skarp siluett
+            const rimLight = new THREE.DirectionalLight(0x818cf8, 0.65);
+            rimLight.position.set(-32, 12, -35);
+            scene.add(rimLight);
+        }
+
+        function createStarfield() {
+            const starCount = 2600;
+            const positions = new Float32Array(starCount * 3);
+            const colors = new Float32Array(starCount * 3);
+
+            for (let i = 0; i < starCount; i++) {
+                const r = 180 + Math.random() * 220;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+
+                positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+                positions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+                positions[i * 3 + 2] = r * Math.cos(phi);
+
+                const tint = Math.random();
+                if (tint > 0.85) { colors[i * 3] = 0.7; colors[i * 3 + 1] = 0.85; colors[i * 3 + 2] = 1.0; }
+                else if (tint > 0.7) { colors[i * 3] = 1.0; colors[i * 3 + 1] = 0.92; colors[i * 3 + 2] = 0.78; }
+                else { colors[i * 3] = 0.92; colors[i * 3 + 1] = 0.95; colors[i * 3 + 2] = 1.0; }
+            }
+
+            const geom = new THREE.BufferGeometry();
+            geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+            starField = new THREE.Points(geom, new THREE.PointsMaterial({ size: 0.9, vertexColors: true, transparent: true, opacity: 0.85 }));
+            scene.add(starField);
+        }
+
+        function createEarth() {
+            const earthGroup = new THREE.Group();
+            earthGroup.position.set(0, -148, -35);
+
+            earthMesh = new THREE.Mesh(
+                new THREE.SphereGeometry(125, 64, 64),
+                new THREE.MeshPhongMaterial({ map: createEarthTexture(), specular: new THREE.Color(0x2563eb), shininess: 18 })
+            );
+            earthGroup.add(earthMesh);
+
+            cloudMesh = new THREE.Mesh(
+                new THREE.SphereGeometry(126.2, 64, 64),
+                new THREE.MeshLambertMaterial({ map: createCloudTexture(), transparent: true, opacity: 0.8, depthWrite: false })
+            );
+            earthGroup.add(cloudMesh);
+
+            // Blå atmosfärglöd
+            const atmoMesh = new THREE.Mesh(
+                new THREE.SphereGeometry(132.8, 64, 64),
+                new THREE.ShaderMaterial({
+                    vertexShader: `varying vec3 vNormal; void main() { vNormal = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+                    fragmentShader: `varying vec3 vNormal; void main() { float intensity = pow(0.62 - dot(vNormal, vec3(0.0, 0.0, 1.0)), 3.1); gl_FragColor = vec4(0.22, 0.68, 1.0, 1.0) * intensity * 1.25; }`,
+                    blending: THREE.AdditiveBlending,
+                    side: THREE.BackSide,
+                    transparent: true
+                })
+            );
+            earthGroup.add(atmoMesh);
+            scene.add(earthGroup);
+        }
+
+        function registerModule(group, id) {
+            moduleGroups[id] = group;
+            group.traverse(child => {
+                if (child.isMesh) {
+                    child.userData.moduleId = id;
+                    clickableObjects.push(child);
+                    originalMaterials.set(child, child.material.clone());
+                }
+            });
+        }
+
+        // =====================================================================
+        // PROCEDURAL 3D-MODELL AV ISS
+        // =====================================================================
+        function buildISS() {
+            issGroup = new THREE.Group();
+            scene.add(issGroup);
+
+            const whiteHull = new THREE.MeshStandardMaterial({ color: 0xe8edf5, metalness: 0.32, roughness: 0.38 });
+            const metallicHull = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.78, roughness: 0.28 });
+            const darkMetal = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.82, roughness: 0.36 });
+            const goldFoil = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.88, roughness: 0.24 });
+            const radiatorMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.18, roughness: 0.55, side: THREE.DoubleSide });
+            const solarMat = new THREE.MeshStandardMaterial({ map: createSolarPanelTexture(), metalness: 0.48, roughness: 0.22, side: THREE.DoubleSide });
+
+            // 1. INTEGRATED TRUSS STRUCTURE (Huvudbalken längs X-axeln vid y=1.8, z=-1.5)
+            const trussGroup = new THREE.Group();
+            const mainBeam = new THREE.Mesh(new THREE.BoxGeometry(46, 1.15, 1.15), darkMetal);
+            mainBeam.position.set(0, 1.8, -1.5);
+            trussGroup.add(mainBeam);
+
+            // Detaljerat fackverk (ringkragar och tvärstag)
+            for (let x = -22; x <= 22; x += 2.0) {
+                const collar = new THREE.Mesh(new THREE.BoxGeometry(0.26, 1.55, 1.55), metallicHull);
+                collar.position.set(x, 1.8, -1.5);
+                trussGroup.add(collar);
+            }
+            issGroup.add(trussGroup);
+
+            // 2. SOLPANELER (8 dubbelriktade vingar med ramar)
+            const solarGroup = new THREE.Group();
+            [-21.5, -17.5, 17.5, 21.5].forEach(xPos => {
+                const pivot = new THREE.Group();
+                pivot.position.set(xPos, 1.8, -1.5);
+
+                [-1, 1].forEach(dir => {
+                    const wing = new THREE.Mesh(new THREE.BoxGeometry(3.25, 0.08, 13.8), solarMat);
+                    wing.position.set(0, 0, dir * 8.3);
+                    pivot.add(wing);
+
+                    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 15.2, 8), metallicHull);
+                    mast.rotation.x = Math.PI / 2;
+                    mast.position.set(0, 0, dir * 7.8);
+                    pivot.add(mast);
+
+                    // Metallram i ytterkant
+                    const tipCap = new THREE.Mesh(new THREE.BoxGeometry(3.35, 0.16, 0.25), darkMetal);
+                    tipCap.position.set(0, 0, dir * 15.25);
+                    pivot.add(tipCap);
+                });
+
+                // Guldfärgad SARJ-vridled
+                const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 1.45, 16), goldFoil);
+                hub.rotation.z = Math.PI / 2;
+                pivot.add(hub);
+
+                solarPivots.push(pivot);
+                solarGroup.add(pivot);
+            });
+            issGroup.add(solarGroup);
+            registerModule(solarGroup, 'solar-arrays');
+
+            // 3. KYL-RADIATORER (TRS) – FYSISKT FÖRANKRADE I HUVUDBALKEN UTAN GLAPP
+            const radiatorGroup = new THREE.Group();
+            [-7.2, 7.2].forEach(xPos => {
+                const radAssembly = new THREE.Group();
+                // Placera hela fästet exakt vid huvudbalken (y = 1.8, z = -1.5)
+                radAssembly.position.set(xPos, 1.8, -1.5);
+
+                // Metallklämma runt huvudbalken
+                const trussClamp = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.65, 1.65), darkMetal);
+                radAssembly.add(trussClamp);
+
+                // Guldfärgad vridled (TRRJ – Thermal Radiator Rotary Joint)
+                const trrjJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.25, 16), goldFoil);
+                trrjJoint.rotation.x = Math.PI / 2;
+                trrjJoint.position.set(0, -0.35, -0.9);
+                radAssembly.add(trrjJoint);
+
+                // Central fackverksarm som fysiskt binder ihop TRRJ-leden med radiatorpanelen
+                const mainArm = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 9.2), metallicHull);
+                mainArm.position.set(0, -0.35, -5.5);
+                radAssembly.add(mainArm);
+
+                // Dubbla sidostöttor för extra realism & stabilitet
+                [-0.55, 0.55].forEach(sideX => {
+                    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.8, 8), metallicHull);
+                    strut.rotation.x = Math.PI / 2;
+                    strut.rotation.z = sideX > 0 ? -0.38 : 0.38;
+                    strut.position.set(sideX * 0.65, -0.35, -2.0);
+                    radAssembly.add(strut);
+                });
+
+                // Själva radiatorpanelen (sätter fast direkt i centralarmen och sidostöttorna)
+                const panel = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.07, 8.8), radiatorMat);
+                panel.position.set(0, -0.35, -5.85);
+                radAssembly.add(panel);
+
+                // Tvärstag på radiatorpanelen
+                for (let zOff = -2.2; zOff <= -9.5; zOff += 1.8) {
+                    const rib = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.12, 0.12), metallicHull);
+                    rib.position.set(0, -0.35, zOff);
+                    radAssembly.add(rib);
+                }
+
+                radiatorGroup.add(radAssembly);
+            });
+            issGroup.add(radiatorGroup);
+            registerModule(radiatorGroup, 'radiators');
+
+            // 4. TRYCKSATTA MODULER (med segmentring)
+            // Zvezda (Servicemodul)
+            const zvezdaGroup = new THREE.Group();
+            const zvezdaBody = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.25, 6.2, 24), whiteHull);
+            zvezdaBody.rotation.x = Math.PI / 2;
+            zvezdaBody.position.set(0, 0, -11.2);
+            zvezdaGroup.add(zvezdaBody);
+            const zvezdaAft = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.15, 1.8, 24), metallicHull);
+            zvezdaAft.rotation.x = Math.PI / 2;
+            zvezdaAft.position.set(0, 0, -15.1);
+            zvezdaGroup.add(zvezdaAft);
+            // Zvezdas egna mindre solpaneler
+            [-1, 1].forEach(side => {
+                const zPanel = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.06, 1.6), solarMat);
+                zPanel.position.set(side * 4.8, 0, -10.5);
+                zvezdaGroup.add(zPanel);
+            });
+            issGroup.add(zvezdaGroup);
+            registerModule(zvezdaGroup, 'zvezda');
+
+            // Zarya
+            const zaryaGroup = new THREE.Group();
+            const zarya = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 4.8, 24), whiteHull);
+            zarya.rotation.x = Math.PI / 2;
+            zarya.position.set(0, 0, -5.6);
+            zaryaGroup.add(zarya);
+            const zaryaRing = new THREE.Mesh(new THREE.CylinderGeometry(1.26, 1.26, 0.35, 24), darkMetal);
+            zaryaRing.rotation.x = Math.PI / 2;
+            zaryaRing.position.set(0, 0, -7.8);
+            zaryaGroup.add(zaryaRing);
+            issGroup.add(zaryaGroup);
+            registerModule(zaryaGroup, 'zarya');
+
+            // Unity (Node 1)
+            const unityGroup = new THREE.Group();
+            const unity = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 3.2, 24), metallicHull);
+            unity.rotation.x = Math.PI / 2;
+            unity.position.set(0, 0, -1.6);
+            unityGroup.add(unity);
+            issGroup.add(unityGroup);
+            registerModule(unityGroup, 'unity');
+
+            // Tranquility (Node 3)
+            const tranqGroup = new THREE.Group();
+            const tranquility = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 3.6, 24), whiteHull);
+            tranquility.rotation.z = Math.PI / 2;
+            tranquility.position.set(-2.4, -0.3, -1.2);
+            tranqGroup.add(tranquility);
+            issGroup.add(tranqGroup);
+            registerModule(tranqGroup, 'tranquility');
+
+            // Cupola (under Tranquility)
+            const cupolaGroup = new THREE.Group();
+            const cupolaBase = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.65, 0.65, 8), metallicHull);
+            cupolaBase.position.set(-2.4, -1.65, -1.2);
+            cupolaGroup.add(cupolaBase);
+            const cupolaGlass = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.58, 0.58, 0.12, 8),
+                new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 0.45, metalness: 0.9, roughness: 0.1 })
+            );
+            cupolaGlass.position.set(-2.4, -1.96, -1.2);
+            cupolaGroup.add(cupolaGlass);
+            issGroup.add(cupolaGroup);
+            registerModule(cupolaGroup, 'cupola');
+
+            // Quest (Luftslussen)
+            const questGroup = new THREE.Group();
+            const quest = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.95, 3.0, 20), whiteHull);
+            quest.rotation.z = Math.PI / 2;
+            quest.position.set(-4.2, -0.3, -1.2);
+            questGroup.add(quest);
+            issGroup.add(questGroup);
+            registerModule(questGroup, 'quest');
+
+            // Destiny (US Lab)
+            const destinyGroup = new THREE.Group();
+            const destinyBody = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 4.8, 24), whiteHull);
+            destinyBody.rotation.x = Math.PI / 2;
+            destinyBody.position.set(0, 0, 2.4);
+            destinyGroup.add(destinyBody);
+            const destinyRing = new THREE.Mesh(new THREE.CylinderGeometry(1.32, 1.32, 0.35, 24), darkMetal);
+            destinyRing.rotation.x = Math.PI / 2;
+            destinyRing.position.set(0, 0, 4.3);
+            destinyGroup.add(destinyRing);
+            issGroup.add(destinyGroup);
+            registerModule(destinyGroup, 'destiny');
+
+            // Harmony (Node 2)
+            const harmonyGroup = new THREE.Group();
+            const harmonyBody = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.28, 3.8, 24), whiteHull);
+            harmonyBody.rotation.x = Math.PI / 2;
+            harmonyBody.position.set(0, 0, 6.4);
+            harmonyGroup.add(harmonyBody);
+
+            // PMA-2 (Konformad adapter) & IDA-2 (Svart dockningsring) framåt
+            const pma2 = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 1.25, 1.0, 24), metallicHull);
+            pma2.rotation.x = Math.PI / 2;
+            pma2.position.set(0, 0, 8.75);
+            harmonyGroup.add(pma2);
+            const ida2 = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.72, 0.28, 24), darkMetal);
+            ida2.rotation.x = Math.PI / 2;
+            ida2.position.set(0, 0, 9.3);
+            harmonyGroup.add(ida2);
+            issGroup.add(harmonyGroup);
+            registerModule(harmonyGroup, 'harmony');
+
+            // Columbus (Europeiska laboratoriet - styrbord)
+            const columbusGroup = new THREE.Group();
+            const columbusBody = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.18, 4.8, 24), whiteHull);
+            columbusBody.rotation.z = Math.PI / 2;
+            columbusBody.position.set(3.8, 0, 6.4);
+            columbusGroup.add(columbusBody);
+            const columbusCap = new THREE.Mesh(new THREE.SphereGeometry(1.18, 20, 16, 0, Math.PI * 2, 0, Math.PI / 2), metallicHull);
+            columbusCap.rotation.z = -Math.PI / 2;
+            columbusCap.position.set(6.2, 0, 6.4);
+            columbusGroup.add(columbusCap);
+            issGroup.add(columbusGroup);
+            registerModule(columbusGroup, 'columbus');
+
+            // Kibo (Japanska laboratoriet - babord)
+            const kiboGroup = new THREE.Group();
+            const kiboBody = new THREE.Mesh(new THREE.CylinderGeometry(1.22, 1.22, 6.2, 24), whiteHull);
+            kiboBody.rotation.z = Math.PI / 2;
+            kiboBody.position.set(-4.3, 0, 6.4);
+            kiboGroup.add(kiboBody);
+            const kiboPorch = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.35, 3.2), metallicHull);
+            kiboPorch.position.set(-8.6, -0.35, 6.4);
+            kiboGroup.add(kiboPorch);
+            const kiboExp = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.9), goldFoil);
+            kiboExp.position.set(-8.4, 0.25, 5.8);
+            kiboGroup.add(kiboExp);
+            issGroup.add(kiboGroup);
+            registerModule(kiboGroup, 'kibo');
+
+            // 5. CANADARM2 (Förankrad på huvudbalken via MBS-vagn och sammanhängande ledhierarki)
+            const armGroup = new THREE.Group();
+            const armMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, metalness: 0.4, roughness: 0.35 });
+            const jointMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.78, roughness: 0.35 });
+            const leeMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.72, roughness: 0.4 });
+
+            // Mobile Base System (MBS) monterad direkt ovanpå truss vid x=1.5, y=1.8, z=-1.5
+            const mbsBase = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.45, 1.8), darkMetal);
+            mbsBase.position.set(1.5, 2.45, -1.5);
+            armGroup.add(mbsBase);
+            const mbsMount = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 0.45, 16), metallicHull);
+            mbsMount.position.set(1.5, 2.85, -1.5);
+            armGroup.add(mbsMount);
+            const baseLEE = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.6, 16), leeMat);
+            baseLEE.position.set(1.5, 3.3, -1.5);
+            armGroup.add(baseLEE);
+
+            // Hierarkisk ledstruktur: shoulderPivot -> elbowPivot -> wristPivot
+            const shoulderPivot = new THREE.Group();
+            shoulderPivot.position.set(1.5, 3.6, -1.5);
+            shoulderPivot.rotation.set(0.35, -0.35, -0.45);
+            armGroup.add(shoulderPivot);
+
+            shoulderPivot.add(new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 16), goldFoil));
+
+            const upperBoomLen = 4.0;
+            const upperBoom = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, upperBoomLen, 16), armMat);
+            upperBoom.position.y = upperBoomLen / 2;
+            shoulderPivot.add(upperBoom);
+
+            const elbowPivot = new THREE.Group();
+            elbowPivot.position.y = upperBoomLen;
+            elbowPivot.rotation.set(0.55, 0.2, 1.35);
+            shoulderPivot.add(elbowPivot);
+
+            elbowPivot.add(new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 16), goldFoil));
+
+            const lowerBoomLen = 3.8;
+            const lowerBoom = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, lowerBoomLen, 16), armMat);
+            lowerBoom.position.y = lowerBoomLen / 2;
+            elbowPivot.add(lowerBoom);
+
+            const wristPivot = new THREE.Group();
+            wristPivot.position.y = lowerBoomLen;
+            wristPivot.rotation.set(-0.3, 0, -0.45);
+            elbowPivot.add(wristPivot);
+
+            wristPivot.add(new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 14), goldFoil));
+
+            const tipLEE = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.24, 0.65, 16), leeMat);
+            tipLEE.position.y = 0.42;
+            wristPivot.add(tipLEE);
+
+            issGroup.add(armGroup);
+            registerModule(armGroup, 'canadarm2');
+
+            // 6. DOCKADE FARKOSTER
+            // Crew Dragon vid Harmony framåt (IDA-2)
+            const dragonGroup = new THREE.Group();
+            const dragonCapsule = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 0.62, 1.75, 24), whiteHull);
+            dragonCapsule.rotation.x = Math.PI / 2;
+            dragonCapsule.position.set(0, 0, 10.3);
+            dragonGroup.add(dragonCapsule);
+            const dragonTrunk = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 1.02, 1.45, 24), whiteHull);
+            dragonTrunk.rotation.x = Math.PI / 2;
+            dragonTrunk.position.set(0, 0, 11.9);
+            dragonGroup.add(dragonTrunk);
+            const dragonSolar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.15, 1.35), darkMetal);
+            dragonSolar.position.set(1.06, 0, 11.9);
+            dragonGroup.add(dragonSolar);
+            issGroup.add(dragonGroup);
+            registerModule(dragonGroup, 'crew-dragon');
+
+            // Soyuz vid Zvezda akter med tydlig rysk dockningskrage
+            const soyuzGroup = new THREE.Group();
+            const zvezdaCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.72, 0.55, 20), darkMetal);
+            zvezdaCollar.rotation.x = Math.PI / 2;
+            zvezdaCollar.position.set(0, 0, -16.1);
+            soyuzGroup.add(zvezdaCollar);
+
+            const soyuzBody = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.65, 2.35, 20), metallicHull);
+            soyuzBody.rotation.x = Math.PI / 2;
+            soyuzBody.position.set(0, 0, -17.5);
+            soyuzGroup.add(soyuzBody);
+
+            [-1, 1].forEach(side => {
+                const sWing = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.05, 0.75), solarMat);
+                sWing.position.set(side * 1.85, 0, -17.8);
+                soyuzGroup.add(sWing);
+            });
+            issGroup.add(soyuzGroup);
+            registerModule(soyuzGroup, 'soyuz');
+
+            // 7. FÄRGKODADE DOCKNINGSMARKERINGAR & INFLYGNINGSKORRIDORER
+            buildDockingMarkers();
+        }
+
+        function buildDockingMarkers() {
+            dockingOverlayGroup = new THREE.Group();
+            issGroup.add(dockingOverlayGroup);
+
+            const createApproachCorridor = (config) => {
+                const { id, portPos, approachStart, color, dotCount = 4 } = config;
+                const corridorGroup = new THREE.Group();
+                const dir = new THREE.Vector3().subVectors(approachStart, portPos).normalize();
+
+                // Glödande dockningsring
+                const ring = new THREE.Mesh(
+                    new THREE.TorusGeometry(0.95, 0.08, 12, 32),
+                    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.92 })
+                );
+                ring.position.copy(portPos);
+                ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+                corridorGroup.add(ring);
+                dockingBeacons.push(ring);
+
+                // Yttre pulserande ring
+                const outerRing = new THREE.Mesh(
+                    new THREE.TorusGeometry(1.25, 0.035, 10, 32),
+                    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.5 })
+                );
+                outerRing.position.copy(portPos);
+                outerRing.quaternion.copy(ring.quaternion);
+                corridorGroup.add(outerRing);
+                dockingBeacons.push(outerRing);
+
+                // Osynlig klickbar träffyta
+                const hitMesh = new THREE.Mesh(
+                    new THREE.SphereGeometry(1.25, 12, 12),
+                    new THREE.MeshBasicMaterial({ visible: false })
+                );
+                hitMesh.position.copy(portPos);
+                corridorGroup.add(hitMesh);
+
+                // Streckad inflygningslinje
+                const lineGeo = new THREE.BufferGeometry().setFromPoints([approachStart, portPos]);
+                const dashedLine = new THREE.Line(
+                    lineGeo,
+                    new THREE.LineDashedMaterial({ color, dashSize: 0.55, gapSize: 0.35, transparent: true, opacity: 0.85 })
+                );
+                dashedLine.computeLineDistances();
+                corridorGroup.add(dashedLine);
+
+                // Animerade inflygningspilar
+                const arrowGeo = new THREE.ConeGeometry(0.22, 0.55, 8);
+                const inwardDir = new THREE.Vector3().subVectors(portPos, approachStart).normalize();
+                for (let i = 0; i < dotCount; i++) {
+                    const arrow = new THREE.Mesh(
+                        arrowGeo,
+                        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 })
+                    );
+                    arrow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), inwardDir);
+                    corridorGroup.add(arrow);
+                    animatedApproachDots.push({
+                        mesh: arrow,
+                        start: approachStart.clone(),
+                        end: portPos.clone(),
+                        phase: i / dotCount,
+                        speed: 0.28
+                    });
+                }
+
+                dockingOverlayGroup.add(corridorGroup);
+                registerModule(corridorGroup, id);
+            };
+
+            createApproachCorridor({ id: 'dock-pma2', portPos: new THREE.Vector3(0, 0, 9.4), approachStart: new THREE.Vector3(0, 0, 19.5), color: 0x22d3ee, dotCount: 4 });
+            createApproachCorridor({ id: 'dock-pma3', portPos: new THREE.Vector3(0, 1.85, 6.4), approachStart: new THREE.Vector3(0, 10.5, 6.4), color: 0x22d3ee, dotCount: 3 });
+            createApproachCorridor({ id: 'dock-cbm', portPos: new THREE.Vector3(0, -1.65, 6.4), approachStart: new THREE.Vector3(0, -9.5, 6.4), color: 0xfbbf24, dotCount: 3 });
+            createApproachCorridor({ id: 'dock-zvezda', portPos: new THREE.Vector3(0, 0, -16.1), approachStart: new THREE.Vector3(0, -1.5, -25.5), color: 0x34d399, dotCount: 4 });
+        }
+
+        // =====================================================================
+        // UI & INTERAKTIVITET
+        // =====================================================================
+        function buildUI() {
+            const chipsContainer = document.getElementById('module-chips');
+            const labelsContainer = document.getElementById('labels-container');
+
+            MODULES_DATA.forEach(mod => {
+                const chip = document.createElement('button');
+                chip.className = 'glass-chip rounded-xl px-3 py-1.5 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0';
+                chip.dataset.moduleId = mod.id;
+                chip.innerHTML = `<i class="fa-solid ${mod.icon} text-sky-400 text-[11px]"></i><span>${mod.name}</span>`;
+                chip.addEventListener('click', () => selectModule(mod.id));
+                chipsContainer.appendChild(chip);
+
+                const label = document.createElement('div');
+                label.className = 'hotspot-label';
+                label.dataset.moduleId = mod.id;
+                label.innerHTML = `<span class="hotspot-dot ${mod.dotClass || ''}"></span><span>${mod.name}</span>`;
+                label.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    selectModule(mod.id);
+                });
+                labelsContainer.appendChild(label);
+                moduleLabels[mod.id] = label;
+            });
+
+            document.getElementById('close-info-btn').addEventListener('click', closeInfoPanel);
+            document.getElementById('reset-view-btn').addEventListener('click', resetView);
+            document.getElementById('reset-from-panel-btn').addEventListener('click', resetView);
+
+            document.getElementById('toggle-rotation-btn').addEventListener('click', (e) => {
+                solarRotationEnabled = !solarRotationEnabled;
+                document.getElementById('rotation-state').textContent = solarRotationEnabled ? 'PÅ' : 'AV';
+                e.currentTarget.classList.toggle('active', solarRotationEnabled);
+            });
+
+            document.getElementById('toggle-docking-btn').addEventListener('click', (e) => {
+                dockingMarkersVisible = !dockingMarkersVisible;
+                document.getElementById('docking-state').textContent = dockingMarkersVisible ? 'PÅ' : 'AV';
+                e.currentTarget.classList.toggle('active', dockingMarkersVisible);
+                if (dockingOverlayGroup) dockingOverlayGroup.visible = dockingMarkersVisible;
+                const legend = document.getElementById('docking-legend');
+                if (legend && !cleanViewEnabled) legend.style.opacity = dockingMarkersVisible ? '1' : '0.35';
+                ['dock-pma2', 'dock-pma3', 'dock-cbm', 'dock-zvezda'].forEach(id => {
+                    const lbl = moduleLabels[id];
+                    if (lbl) lbl.style.display = (!cleanViewEnabled && dockingMarkersVisible) ? 'flex' : 'none';
+                });
+            });
+
+            document.getElementById('toggle-clean-view-btn').addEventListener('click', (e) => {
+                cleanViewEnabled = !cleanViewEnabled;
+                document.getElementById('clean-view-state').textContent = cleanViewEnabled ? 'PÅ' : 'AV';
+                e.currentTarget.classList.toggle('active', cleanViewEnabled);
+
+                document.getElementById('labels-container').style.display = cleanViewEnabled ? 'none' : 'block';
+                document.getElementById('module-chips').style.display = cleanViewEnabled ? 'none' : 'flex';
+                document.getElementById('docking-legend').style.display = cleanViewEnabled ? 'none' : 'flex';
+                const helpTip = document.getElementById('help-tip');
+                if (helpTip) helpTip.style.display = cleanViewEnabled ? 'none' : '';
+            });
+
+            document.getElementById('prev-module-btn').addEventListener('click', () => {
+                const idx = MODULES_DATA.findIndex(m => m.id === selectedModuleId);
+                selectModule(MODULES_DATA[(idx - 1 + MODULES_DATA.length) % MODULES_DATA.length].id);
+            });
+
+            document.getElementById('next-module-btn').addEventListener('click', () => {
+                const idx = MODULES_DATA.findIndex(m => m.id === selectedModuleId);
+                selectModule(MODULES_DATA[(idx + 1) % MODULES_DATA.length].id);
+            });
+        }
+
+        function selectModule(moduleId) {
+            const mod = MODULES_DATA.find(m => m.id === moduleId);
+            if (!mod) return;
+            selectedModuleId = moduleId;
+
+            clickableObjects.forEach(mesh => {
+                if (mesh.material && mesh.material.emissive) {
+                    mesh.material.emissive.setHex(0x000000);
+                    mesh.material.emissiveIntensity = 0;
+                }
+            });
+
+            const group = moduleGroups[moduleId];
+            if (group) {
+                group.traverse(child => {
+                    if (child.isMesh && child.material && child.material.emissive) {
+                        child.material.emissive.setHex(0x0ea5e9);
+                        child.material.emissiveIntensity = 0.25;
+                    }
+                });
+                const center = new THREE.Box3().setFromObject(group).getCenter(new THREE.Vector3());
+                targetLookAt.copy(center);
+                targetCameraPos.copy(center).add(mod.cameraOffset);
+                isCameraTransitioning = true;
+            }
+
+            document.getElementById('info-country').textContent = mod.country;
+            document.getElementById('info-category').textContent = mod.category;
+            document.getElementById('info-title').textContent = mod.name;
+            document.getElementById('info-subtitle').textContent = mod.subtitle;
+
+            document.getElementById('info-stats').innerHTML = mod.stats.map(s => `
+                <div class="rounded-xl bg-slate-800/60 border border-slate-700/50 px-3 py-2">
+                    <div class="text-[10px] uppercase tracking-wider text-slate-400">${s.label}</div>
+                    <div class="text-sm font-bold text-white font-mono-tech mt-0.5">${s.value}</div>
+                </div>
+            `).join('');
+
+            document.getElementById('info-important').innerHTML = mod.important.map(t => `<li>${t}</li>`).join('');
+            document.getElementById('info-fun').innerHTML = mod.fun.map(t => `<li>${t}</li>`).join('');
+
+            document.getElementById('info-panel').classList.remove('hidden-panel');
+
+            document.querySelectorAll('#module-chips .glass-chip').forEach(btn => btn.classList.toggle('active', btn.dataset.moduleId === moduleId));
+            document.querySelectorAll('.hotspot-label').forEach(lbl => lbl.classList.toggle('active', lbl.dataset.moduleId === moduleId));
+        }
+
+        function closeInfoPanel() {
+            document.getElementById('info-panel').classList.add('hidden-panel');
+            selectedModuleId = null;
+            clickableObjects.forEach(mesh => {
+                if (mesh.material && mesh.material.emissive) {
+                    mesh.material.emissive.setHex(0x000000);
+                    mesh.material.emissiveIntensity = 0;
+                }
+            });
+            document.querySelectorAll('#module-chips .glass-chip').forEach(btn => btn.classList.remove('active'));
+            document.querySelectorAll('.hotspot-label').forEach(lbl => lbl.classList.remove('active'));
+        }
+
+        function resetView() {
+            closeInfoPanel();
+            targetLookAt.copy(DEFAULT_LOOK_AT);
+            targetCameraPos.copy(DEFAULT_CAM_POS);
+            isCameraTransitioning = true;
+        }
+
+        function onPointerDown(event) {
+            pointerDownPos = { x: event.clientX, y: event.clientY };
+        }
+
+        function onPointerUp(event) {
+            if (Math.hypot(event.clientX - pointerDownPos.x, event.clientY - pointerDownPos.y) > 6) return;
+            pointer.x = (event.clientX / window.innerWidth) * 2 - 1;
+            pointer.y = -(event.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(pointer, camera);
+            const intersects = raycaster.intersectObjects(clickableObjects, false);
+            if (intersects.length > 0 && intersects[0].object.userData.moduleId) {
+                selectModule(intersects[0].object.userData.moduleId);
+            }
+        }
+
+        function onPointerMove(event) {
+            pointer.x = (event.clientX / window.innerWidth) * 2 - 1;
+            pointer.y = -(event.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(pointer, camera);
+            renderer.domElement.style.cursor = raycaster.intersectObjects(clickableObjects, false).length > 0 ? 'pointer' : 'grab';
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function updateLabels() {
+            if (cleanViewEnabled) return;
+            const tempV = new THREE.Vector3();
+            MODULES_DATA.forEach(mod => {
+                const label = moduleLabels[mod.id];
+                if (!label) return;
+                if (!dockingMarkersVisible && ['dock-pma2', 'dock-pma3', 'dock-cbm', 'dock-zvezda'].includes(mod.id)) return;
+
+                tempV.copy(mod.labelPos).project(camera);
+                if (tempV.z > 1) {
+                    label.style.opacity = '0';
+                    label.style.pointerEvents = 'none';
+                    return;
+                }
+                label.style.left = `${(tempV.x * 0.5 + 0.5) * window.innerWidth}px`;
+                label.style.top = `${(tempV.y * -0.5 + 0.5) * window.innerHeight}px`;
+                label.style.opacity = '1';
+                label.style.pointerEvents = 'auto';
+            });
+        }
+
+        // =====================================================================
+        // ANIMATIONSLOOP
+        // =====================================================================
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+            const elapsed = clock.getElapsedTime();
+
+            if (earthMesh) earthMesh.rotation.y += delta * 0.008;
+            if (cloudMesh) cloudMesh.rotation.y += delta * 0.011;
+
+            if (solarRotationEnabled) {
+                solarPivots.forEach(pivot => { pivot.rotation.x += delta * 0.14; });
+            }
+
+            if (dockingMarkersVisible) {
+                animatedApproachDots.forEach(dot => {
+                    dot.phase = (dot.phase + delta * dot.speed) % 1;
+                    dot.mesh.position.lerpVectors(dot.start, dot.end, dot.phase);
+                    dot.mesh.material.opacity = 0.25 + Math.sin(dot.phase * Math.PI) * 0.75;
+                });
+                const pulse = 1 + Math.sin(elapsed * 3.5) * 0.08;
+                dockingBeacons.forEach((ring, idx) => {
+                    if (idx % 2 === 1) ring.scale.set(pulse, pulse, 1);
+                });
+            }
+
+            if (isCameraTransitioning) {
+                camera.position.lerp(targetCameraPos, 0.06);
+                controls.target.lerp(targetLookAt, 0.06);
+                if (camera.position.distanceTo(targetCameraPos) < 0.08 && controls.target.distanceTo(targetLookAt) < 0.08) {
+                    isCameraTransitioning = false;
+                }
+            }
+
+            controls.update();
+            updateLabels();
+            renderer.render(scene, camera);
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
